@@ -1,7 +1,9 @@
 package com.example.wordwise.ui.review
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -38,6 +41,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.wordwise.data.local.WordEntity
 import com.example.wordwise.domain.Rating
+import java.util.Locale
 
 /** Activity screen: flip each flashcard, then rate how well you remembered it. */
 @Composable
@@ -46,11 +50,12 @@ fun ReviewScreen(
     viewModel: ReviewViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     ReviewContent(
         uiState = uiState,
         onFlip = viewModel::flipCard,
         onRate = viewModel::rateCard,
-        onPlayAudio = PronunciationPlayer::play,
+        onPlayAudio = { url -> PronunciationPlayer.play(context, url, uiState.currentCard?.word) },
         onClose = onClose,
     )
 }
@@ -251,31 +256,70 @@ private fun SessionSummary(reviewed: Int, gotIt: Int, onClose: () -> Unit) {
 
 // ===== Pronunciation audio =====
 
-/** Plays a word's pronunciation from its audio URL. Fails quietly if the audio can't load. */
+/**
+ * Plays a word's pronunciation from the dictionary's audio file.
+ * If that audio can't play (some emulators and networks block it), the phone's
+ * built-in text-to-speech reads the word aloud instead.
+ */
 object PronunciationPlayer {
 
     private const val TAG = "PronunciationPlayer"
 
-    fun play(url: String) {
-        val player = MediaPlayer()
+    // Keep references while audio loads, so Android doesn't throw them away early.
+    private var player: MediaPlayer? = null
+    private var tts: TextToSpeech? = null
+
+    fun play(context: Context, url: String, word: String?) {
+        stop()
+        val appContext = context.applicationContext
+        val newPlayer = MediaPlayer()
+        player = newPlayer
         try {
-            player.setAudioAttributes(
+            newPlayer.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build(),
             )
-            player.setDataSource(url)
-            player.setOnPreparedListener { it.start() }
-            player.setOnCompletionListener { it.release() }
-            player.setOnErrorListener { mediaPlayer, _, _ ->
-                mediaPlayer.release()
+            newPlayer.setDataSource(url)
+            newPlayer.setOnPreparedListener { it.start() }
+            newPlayer.setOnCompletionListener { stop() }
+            newPlayer.setOnErrorListener { _, what, extra ->
+                Log.w(TAG, "Playback error $what / $extra for $url, using text-to-speech")
+                stop()
+                if (word != null) speak(appContext, word)
                 true
             }
-            player.prepareAsync()
+            newPlayer.prepareAsync()
         } catch (e: Exception) {
-            Log.w(TAG, "Couldn't play pronunciation", e)
-            player.release()
+            Log.w(TAG, "Couldn't play pronunciation, using text-to-speech", e)
+            stop()
+            if (word != null) speak(appContext, word)
         }
+    }
+
+    /** Backup: read the word aloud with the phone's text-to-speech engine. */
+    private fun speak(context: Context, word: String) {
+        val ready = tts
+        if (ready != null) {
+            ready.speak(word, TextToSpeech.QUEUE_FLUSH, null, "word")
+            return
+        }
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.setLanguage(Locale.US)
+                engine?.speak(word, TextToSpeech.QUEUE_FLUSH, null, "word")
+            } else {
+                Log.w(TAG, "Text-to-speech isn't available on this device")
+                tts = null
+            }
+        }
+        tts = engine
+    }
+
+    private fun stop() {
+        player?.release()
+        player = null
     }
 }
