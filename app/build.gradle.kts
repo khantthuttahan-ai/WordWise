@@ -81,7 +81,7 @@ dependencies {
 
     // Basic Material icons (Home, Settings, Delete, PlayArrow...)
     implementation(libs.androidx.compose.material.icons.core)
-
+    
     // Optional daily reminder
     implementation(libs.androidx.work.runtime.ktx)
 

@@ -1,11 +1,8 @@
 package com.example.wordwise.ui.review
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.os.Handler
-import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +54,7 @@ fun ReviewScreen(
         uiState = uiState,
         onFlip = viewModel::flipCard,
         onRate = viewModel::rateCard,
-        onPlayAudio = { url -> PronunciationPlayer.play(context, url, uiState.currentCard?.word) },
+        onPlayAudio = { word -> PronunciationPlayer.speak(context, word) },
         onClose = onClose,
     )
 }
@@ -169,9 +166,8 @@ fun FlashCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val audioUrl = word.audioUrl
-            if (showAudioButton && audioUrl != null) {
-                IconButton(onClick = { onPlayAudio(audioUrl) }) {
+            if (showAudioButton) {
+                IconButton(onClick = { onPlayAudio(word.word) }) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = "Play pronunciation",
@@ -259,96 +255,64 @@ private fun SessionSummary(reviewed: Int, gotIt: Int, onClose: () -> Unit) {
 // ===== Pronunciation audio =====
 
 /**
- * Plays a word's pronunciation from the dictionary's audio file.
- * If that audio fails or takes too long (some emulators and networks block it),
- * the phone's built-in text-to-speech reads the word aloud instead.
+ * Says a word out loud with the phone's built-in text-to-speech.
+ * It works offline and for every word, so the learner never depends on
+ * an audio file from the internet being available.
  */
 object PronunciationPlayer {
 
     private const val TAG = "PronunciationPlayer"
-    private const val TIMEOUT_MS = 4_000L
 
-    private val handler = Handler(Looper.getMainLooper())
-
-    // Keep references while audio loads, so Android doesn't throw them away early.
-    private var player: MediaPlayer? = null
     private var tts: TextToSpeech? = null
-    private var timeout: Runnable? = null
+    private var isReady = false
+    private var pendingWord: String? = null
 
-    fun play(context: Context, url: String, word: String?) {
-        stop()
-        val appContext = context.applicationContext
-        Log.d(TAG, "Loading audio: $url")
-
-        val newPlayer = MediaPlayer()
-        player = newPlayer
-
-        // If the audio hasn't started after a few seconds, use text-to-speech instead.
-        val fallback = Runnable {
-            Log.w(TAG, "Audio took too long, using text-to-speech")
-            stop()
-            if (word != null) speak(appContext, word)
-        }
-        timeout = fallback
-        handler.postDelayed(fallback, TIMEOUT_MS)
-
-        try {
-            newPlayer.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build(),
-            )
-            newPlayer.setDataSource(url)
-            newPlayer.setOnPreparedListener {
-                cancelTimeout()
-                Log.d(TAG, "Audio started")
-                it.start()
-            }
-            newPlayer.setOnCompletionListener { stop() }
-            newPlayer.setOnErrorListener { _, what, extra ->
-                Log.w(TAG, "Playback error $what / $extra, using text-to-speech")
-                stop()
-                if (word != null) speak(appContext, word)
-                true
-            }
-            newPlayer.prepareAsync()
-        } catch (e: Exception) {
-            Log.w(TAG, "Couldn't play pronunciation, using text-to-speech", e)
-            stop()
-            if (word != null) speak(appContext, word)
-        }
-    }
-
-    /** Backup: read the word aloud with the phone's text-to-speech engine. */
-    private fun speak(context: Context, word: String) {
-        Log.d(TAG, "Speaking with text-to-speech: $word")
-        val ready = tts
-        if (ready != null) {
-            ready.speak(word, TextToSpeech.QUEUE_FLUSH, null, "word")
+    fun speak(context: Context, word: String) {
+        val engine = tts
+        if (engine != null && isReady) {
+            say(engine, word)
             return
         }
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine?.setLanguage(Locale.US)
-                engine?.speak(word, TextToSpeech.QUEUE_FLUSH, null, "word")
+        // Not ready yet: remember the word and say it as soon as the engine starts.
+        pendingWord = word
+        if (engine != null) return
+
+        Log.d(TAG, "Starting text-to-speech")
+        var created: TextToSpeech? = null
+        created = TextToSpeech(context.applicationContext) { status ->
+            val ready = created
+            if (status == TextToSpeech.SUCCESS && ready != null) {
+                val language = ready.setLanguage(Locale.US)
+                Log.d(TAG, "Text-to-speech ready (language result $language, 0 or more means OK)")
+                ready.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        Log.d(TAG, "Speaking started")
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        Log.d(TAG, "Speaking finished")
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        Log.w(TAG, "Speaking failed")
+                    }
+                })
+                isReady = true
+                pendingWord?.let { say(ready, it) }
+                pendingWord = null
             } else {
                 Log.w(TAG, "Text-to-speech isn't available on this device (status $status)")
                 tts = null
             }
         }
-        tts = engine
+        tts = created
     }
 
-    private fun cancelTimeout() {
-        timeout?.let { handler.removeCallbacks(it) }
-        timeout = null
-    }
-
-    private fun stop() {
-        cancelTimeout()
-        player?.release()
-        player = null
+    private fun say(engine: TextToSpeech, word: String) {
+        // A little slower than normal (1.0), so learners can hear each sound clearly.
+        engine.setSpeechRate(0.15f)
+        val result = engine.speak(word, TextToSpeech.QUEUE_FLUSH, null, "word")
+        Log.d(TAG, "Asked to say \"$word\" (result $result, 0 means OK)")
     }
 }
