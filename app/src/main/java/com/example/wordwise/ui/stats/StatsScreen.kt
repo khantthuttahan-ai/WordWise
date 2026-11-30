@@ -68,12 +68,12 @@ fun StatsContent(uiState: StatsUiState, modifier: Modifier = Modifier) {
             )
             StatTile(
                 label = "Current streak",
-                value = "${uiState.currentStreak} days",
+                value = dayCount(uiState.currentStreak),
                 modifier = Modifier.weight(1f),
             )
         }
         Text(
-            text = "Best streak: ${uiState.longestStreak} days  ·  Total reviews: ${uiState.totalReviews}",
+            text = "Best streak: ${dayCount(uiState.longestStreak)}  ·  Total reviews: ${uiState.totalReviews}",
             style = MaterialTheme.typography.bodyMedium,
         )
 
@@ -159,3 +159,6 @@ private fun WeeklyBarChart(days: List<DayBar>, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** Says "1 day" instead of "1 days". */
+private fun dayCount(n: Int): String = if (n == 1) "1 day" else "$n days"
