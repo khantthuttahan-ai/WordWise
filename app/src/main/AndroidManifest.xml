@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Needed to look up word meanings in the Free Dictionary API -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only requested when the learner turns on reminders themselves -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- No ads or tracking: make sure no library adds the advertising ID permission -->
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
 
     <application
+        android:name=".WordWiseApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
